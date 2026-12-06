@@ -141,13 +141,21 @@ async function rpc(msg) {
     return { messages: rpcStore.getNormalizedMessages(msg.chatId, limit) };
   }
   if (msg.type === 'getQuotedMessage') { const key = quotedKey(msg.messageId); if (!key) throw new Error('quoted_not_found'); const q = await sock.loadMessage(key.remoteJid, key.id); return q ? normalize(q) : null; }
-  if (msg.type === 'downloadMedia') { const original = messages.get(msg.messageId); if (!original) throw new Error('media_not_found'); const native = unwrap(original.message); const contentType = getContentType(native); const media = native?.[contentType] || {}; log('download request', { id: msg.messageId, contentType, hasUrl: Boolean(media.url), hasDirectPath: Boolean(media.directPath), hasMediaKey: Boolean(media.mediaKey), fileLength: media.fileLength || null }); let b; try { b = await downloadMediaMessage(original, 'buffer', {}, { reuploadRequest: async (message) => { log('reupload requested', { id: msg.messageId }); return sock.updateMediaMessage(message); } }); } catch (error) { log('download failed', { id: msg.messageId, ...fetchErrorDetails(error) }); throw error; } log('download complete', { id: msg.messageId, bytes: b.length }); return { messageId: msg.messageId, mimetype: original.message && (unwrap(original.message).imageMessage?.mimetype || unwrap(original.message).stickerMessage?.mimetype || 'application/octet-stream'), dataUrl: `data:application/octet-stream;base64,${b.toString('base64')}` }; }
+  if (msg.type === 'downloadMedia') { let original = messages.get(msg.messageId); if (!original && msg.chatId) { original = rpcStore.getMessages(msg.chatId, 100).find((entry) => (entry?.key?.id || entry?.id || entry?.messageId) === msg.messageId); } let native = unwrap(original?.message); let contentType = original ? getContentType(native) : null; let media = native?.[contentType] || {}; const hasDownloadMetadata = Boolean(media.mediaKey && (media.url || media.directPath)); if ((!original || !hasDownloadMetadata) && msg.chatId && sock.loadMessage) { const loaded = await sock.loadMessage(msg.chatId, msg.messageId); if (loaded) { original = loaded; native = unwrap(original.message); contentType = getContentType(native); media = native?.[contentType] || {}; } } if (!original) throw new Error('media_not_found'); log('download request', { id: msg.messageId, contentType, hasUrl: Boolean(media.url), hasDirectPath: Boolean(media.directPath), hasMediaKey: Boolean(media.mediaKey), fileLength: media.fileLength || null }); let b; try { b = await downloadMediaMessage(original, 'buffer', {}, { reuploadRequest: async (message) => { log('reupload requested', { id: msg.messageId }); return sock.updateMediaMessage(message); } }); } catch (error) { log('download failed', { id: msg.messageId, ...fetchErrorDetails(error) }); throw error; } log('download complete', { id: msg.messageId, bytes: b.length }); return { messageId: msg.messageId, mimetype: original.message && (unwrap(original.message).imageMessage?.mimetype || unwrap(original.message).stickerMessage?.mimetype || 'application/octet-stream'), dataUrl: `data:application/octet-stream;base64,${b.toString('base64')}` }; }
   throw new Error(`unsupported_action:${msg.type}`);
 }
 async function start() {
   fs.mkdirSync(AUTH_DIR, { recursive: true, mode: 0o700 });
   const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-  sock = makeWASocket({ auth: state, printQRInTerminal: false, browser: ['Ubuntu', 'Chrome', '20.0.04'], markOnlineOnConnect: false, syncFullHistory: false });
+  let version;
+  try {
+    const latestWa = await fetchLatestWaWebVersion();
+    version = latestWa.version;
+    log('using_live_web_version', version.join('.'));
+  } catch (error) {
+    log('live_web_version_lookup_failed', error.message);
+  }
+  sock = makeWASocket({ auth: state, ...(version ? { version } : {}), printQRInTerminal: false, browser: ['Ubuntu', 'Chrome', '20.0.04'], markOnlineOnConnect: false, syncFullHistory: false });
   const pairingPhone = process.env.BAILEYS_PHONE_NUMBER;
   if (pairingPhone && !state.creds.registered) {
     setTimeout(async () => {

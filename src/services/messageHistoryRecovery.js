@@ -61,36 +61,39 @@ async function fetchChatHistory(client, chatId, limit = 50) {
  * @returns {Promise<Array>} Array of unprocessed messages
  */
 async function filterUnprocessedMessages(messages) {
-  if (!messages || messages.length === 0) {
-    return [];
-  }
+  if (!messages || messages.length === 0) return [];
 
   try {
-    // Extract message IDs
-    const messageIds = messages
-      .map(msg => msg.id || msg.key?.id)
-      .filter(Boolean);
+    const candidates = messages.filter(msg => {
+      const id = msg.id || msg.key?.id;
+      const fromMe = msg.key?.fromMe === true || msg.fromMe === true || msg.isFromMe === true;
+      return Boolean(id) && !fromMe;
+    });
+    if (candidates.length === 0) return [];
 
-    if (messageIds.length === 0) {
-      return messages;
+    const processedByChat = new Map();
+    const idsByChat = new Map();
+    for (const msg of candidates) {
+      const chatId = msg.key?.remoteJid || msg.chatId || msg.remoteJid;
+      if (!chatId) continue;
+      if (!idsByChat.has(chatId)) idsByChat.set(chatId, new Set());
+      idsByChat.get(chatId).add(msg.id || msg.key?.id);
+    }
+    for (const [chatId, ids] of idsByChat) {
+      processedByChat.set(chatId, await getProcessedMessageIds([...ids], chatId));
     }
 
-    // Batch check which messages have been processed
-    const processedIds = await getProcessedMessageIds(messageIds);
-
-    // Filter out processed messages
-    const unprocessedMessages = messages.filter(msg => {
-      const messageId = msg.id || msg.key?.id;
-      return messageId && !processedIds.has(messageId);
+    const unprocessed = candidates.filter(msg => {
+      const chatId = msg.key?.remoteJid || msg.chatId || msg.remoteJid;
+      const processedIds = processedByChat.get(chatId);
+      return Boolean(processedIds) && !processedIds.has(msg.id || msg.key?.id);
     });
-
-    console.log(`[HistoryRecovery] Filtered ${messages.length} messages: ${unprocessedMessages.length} unprocessed, ${processedIds.size} already processed`);
-    
-    return unprocessedMessages;
+    const alreadyProcessed = [...processedByChat.values()].reduce((n, ids) => n + ids.size, 0);
+    console.log(`[HistoryRecovery] Filtered ${messages.length} messages: ${unprocessed.length} unprocessed, ${alreadyProcessed} already processed`);
+    return unprocessed;
   } catch (error) {
-    console.error('[HistoryRecovery] Error filtering unprocessed messages:', error);
-    // On error, return all messages to be safe
-    return messages;
+    console.error('[HistoryRecovery] Error filtering unprocessed messages; skipping batch to avoid duplicate processing:', error);
+    return [];
   }
 }
 

@@ -98,16 +98,19 @@ function cleanupOldProcessedMessages(daysOld = 30) {
  * @param {string[]} messageIds - Array of message IDs to check
  * @returns {Promise<Set<string>>} Set of message IDs that have been processed
  */
-function getProcessedMessageIds(messageIds) {
+function getProcessedMessageIds(messageIds, chatId = null) {
   return new Promise((resolve, reject) => {
     if (!messageIds || messageIds.length === 0) {
       return resolve(new Set());
     }
 
     const placeholders = messageIds.map(() => '?').join(',');
-    const query = `SELECT message_id FROM processed_messages WHERE message_id IN (${placeholders})`;
-    
-    db.all(query, messageIds, (err, rows) => {
+    const query = chatId
+      ? `SELECT message_id FROM processed_messages WHERE chat_id = ? AND message_id IN (${placeholders})`
+      : `SELECT message_id FROM processed_messages WHERE message_id IN (${placeholders})`;
+    const params = chatId ? [chatId, ...messageIds] : messageIds;
+
+    db.all(query, params, (err, rows) => {
       if (err) reject(err);
       else {
         const processedIds = new Set(rows.map(row => row.message_id));
