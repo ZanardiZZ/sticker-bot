@@ -9,6 +9,7 @@ const mime = require('mime-types');
 const crypto = require('crypto');
 const sharp = require('sharp');
 const { PACK_NAME, AUTHOR_NAME } = require('../../config/stickers');
+const { getAudioDurationSeconds } = require('../services/audioConverter');
 const { Image } = require('node-webpmux');
 const { linkMessageToMedia } = require('../database/models/reactions');
 const { BOT_MEDIA_DIR: STORAGE_BOT_MEDIA_DIR, BOT_TEMP_DIR } = require('../paths');
@@ -310,7 +311,7 @@ async function ensureSafeWebpStickerWithOptions(filePath, options = {}) {
   const originalBuffer = await fsp.readFile(filePath);
   const animated = await isAnimatedWebpBufferAuthoritative(originalBuffer);
   const forceAnimatedReencode = Boolean(options.forceAnimatedReencode);
-  const needsAnimatedLimit = animated && (forceAnimatedReencode || originalBuffer.length > MAX_ANIMATED_STICKER_BYTES || options.normalizeCanvas !== false);
+  const needsAnimatedLimit = animated && (forceAnimatedReencode || originalBuffer.length > MAX_ANIMATED_STICKER_BYTES || (options.normalizeCanvas !== false && originalBuffer.length > MAX_ANIMATED_STICKER_BYTES));
 
   let canCacheFixedWebp = true;
 
@@ -451,7 +452,17 @@ async function sendStickerForMediaRecord(client, chatId, media) {
     // 1) WebP → enviar utilizando caminho otimizado
     if (isWebp) {
       const { filePath: safePath, animated } = await ensureSafeWebpSticker(filePath);
-      messageId = await sendRawWebp(client, chatId, safePath, { animated });
+      const options = { animated };
+      if (media.audio_path && fs.existsSync(media.audio_path)) {
+        const audioMimetype = media.audio_mimetype || 'audio/ogg; codecs=opus';
+        if (!audioMimetype.startsWith('audio/')) throw new Error('sound_sticker_audio_mimetype_invalid');
+        const audioBuffer = await fsp.readFile(media.audio_path);
+        if (!audioBuffer.length) throw new Error('sound_sticker_audio_empty');
+        options.audioDataUrl = `data:${audioMimetype};base64,${audioBuffer.toString('base64')}`;
+        options.audioMimetype = audioMimetype;
+        options.audioSeconds = await getAudioDurationSeconds(media.audio_path);
+      }
+      messageId = await sendRawWebp(client, chatId, safePath, options);
 
       if (!messageId) {
         throw new Error('Failed to send WebP sticker - no messageId returned');

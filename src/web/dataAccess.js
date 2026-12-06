@@ -130,7 +130,7 @@ function buildStickerURL(file_path) {
   return '/media/' + base;
 }
 
-async function listMedia({ q = '', tags = [], anyTag = [], nsfw = 'all', sort = 'newest', page = 1, perPage = 60, senderId = null } = {}) {
+async function listMedia({ q = '', tags = [], anyTag = [], nsfw = 'all', sort = 'newest', page = 1, perPage = 60, senderId = null, mediaType = 'all' } = {}) {
   try {
     page = Math.max(1, page);
     perPage = Math.min(200, Math.max(1, perPage));
@@ -150,11 +150,16 @@ async function listMedia({ q = '', tags = [], anyTag = [], nsfw = 'all', sort = 
       whereParts.push('m.nsfw = 1');
     }
 
-    // Text search optimization - use FTS if available, otherwise LIKE with proper indexing
+    if (mediaType === 'audio_sticker') {
+      whereParts.push('EXISTS (SELECT 1 FROM media_audio ma_filter WHERE ma_filter.media_id = m.id)');
+    } else if (mediaType === 'sticker') {
+      whereParts.push('NOT EXISTS (SELECT 1 FROM media_audio ma_filter WHERE ma_filter.media_id = m.id)');
+    }
+
     if (q) {
       params.$q = `%${q}%`;
-      // Search in both file_path and description with OR condition
-      whereParts.push('(m.file_path LIKE $q OR m.description LIKE $q)');
+      whereParts.push(`(m.file_path LIKE $q OR m.description LIKE $q OR m.extracted_text LIKE $q
+        OR EXISTS (SELECT 1 FROM media_audio ma_search WHERE ma_search.media_id = m.id AND ma_search.audio_description LIKE $q))`);
     }
 
     // Optimize tag filtering with better query structure
@@ -224,8 +229,10 @@ async function listMedia({ q = '', tags = [], anyTag = [], nsfw = 'all', sort = 
 
     // Get paginated results
     const resultsSQL = `
-      SELECT m.*
-      FROM media m
+      SELECT m.*, ma.file_path AS audio_path, ma.mimetype AS audio_mimetype,
+             ma.audio_description AS audio_description,
+             CASE WHEN ma.media_id IS NULL THEN 'sticker' ELSE 'audio_sticker' END AS media_type
+      FROM media m LEFT JOIN media_audio ma ON ma.media_id = m.id
       ${whereClause}
       ORDER BY ${orderClause}
       LIMIT ${perPage} OFFSET ${(page - 1) * perPage}
@@ -267,6 +274,10 @@ async function listMedia({ q = '', tags = [], anyTag = [], nsfw = 'all', sort = 
       file_path: r.file_path,
       url: buildStickerURL(r.file_path),
       mimetype: r.mimetype,
+      audio_url: r.audio_path ? '/bot/media/' + encodeURIComponent(path.basename(r.audio_path)) : null,
+      audio_mimetype: r.audio_mimetype || null,
+      audio_description: r.audio_description || null,
+      media_type: r.media_type,
       timestamp: r.timestamp,
       description: r.description,
       hash_visual: r.hash_visual,
@@ -288,15 +299,22 @@ function getMediaById(id) {
     const sql = `
       SELECT
         id, chat_id, group_id, sender_id,
-        file_path, mimetype, timestamp, description,
+        m.file_path, m.mimetype, m.timestamp, m.description,
+        ma.file_path AS audio_path, ma.mimetype AS audio_mimetype,
+        ma.audio_description AS audio_description,
+        CASE WHEN ma.media_id IS NULL THEN 'sticker' ELSE 'audio_sticker' END AS media_type,
         hash_visual, hash_md5, nsfw, count_random
-      FROM media
-      WHERE id = ?
+      FROM media m LEFT JOIN media_audio ma ON ma.media_id = m.id
+      WHERE m.id = ?
       LIMIT 1
     `;
     db.get(sql, [id], (err, row) => {
       if (err) return reject(err);
       if (!row) return resolve(null);
+      if (row.audio_path) {
+        row.audio_url = '/bot/media/' + encodeURIComponent(path.basename(row.audio_path));
+        row.audio_mimetype = row.audio_mimetype || null;
+      }
       resolve(withUrl(row));
     });
   });
@@ -307,7 +325,7 @@ async function getRandomMedia({ q = '', tag = null, nsfw = 'all' } = {}) {
   const params = {};
   if (q) {
     params.$q = `%${q}%`;
-    whereParts.push('(m.file_path LIKE $q OR m.description LIKE $q)');
+    whereParts.push(`(m.file_path LIKE $q OR m.description LIKE $q OR m.extracted_text LIKE $q OR EXISTS (SELECT 1 FROM media_audio ma_search WHERE ma_search.media_id = m.id AND ma_search.audio_description LIKE $q))`);
   }
   if (nsfw === '0') whereParts.push('m.nsfw = 0');
   else if (nsfw === '1') whereParts.push('m.nsfw = 1');
@@ -330,7 +348,7 @@ async function getRandomMedia({ q = '', tag = null, nsfw = 'all' } = {}) {
   if (!totalRow || totalRow.total === 0) return null;
   const offset = Math.floor(Math.random() * totalRow.total);
   const row = await get(`
-    SELECT m.* FROM media m
+    SELECT m.*, ma.file_path AS audio_path, ma.mimetype AS audio_mimetype FROM media m LEFT JOIN media_audio ma ON ma.media_id = m.id
     ${joinTag}
     ${where}
     LIMIT 1 OFFSET $offset
@@ -348,6 +366,8 @@ async function getRandomMedia({ q = '', tag = null, nsfw = 'all' } = {}) {
     file_path: row.file_path,
     url: buildStickerURL(row.file_path),
     mimetype: row.mimetype,
+    audio_url: row.audio_path ? '/bot/media/' + encodeURIComponent(path.basename(row.audio_path)) : null,
+    audio_mimetype: row.audio_mimetype || null,
     timestamp: row.timestamp,
     description: row.description,
     nsfw: !!row.nsfw,

@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const sharp = require('sharp');
 const { downloadMediaForMessage } = require('../utils/mediaDownload');
+const { convertStickerAudioToOpus } = require('../services/audioConverter');
 const {
   getMD5,
   getHashVisual,
@@ -192,13 +193,27 @@ async function processIncomingMedia(client, message, resolvedSenderId = null) {
   // Show typing indicator while processing media
   await withTyping(client, chatId, async () => {
   let description = null;
+  let audioDescription = null;
   let tags = null;
   let extractedText = null;
   let richMetadata = {};
   let tmpFilePath = null;
   let gifSourceForAnalysis = null;
+  let stickerAudioPath = null;
+  let stickerAudioMimetype = null;
   try {
     const { buffer, mimetype: downloadedMimetype } = message.__mediaSpoolPath ? { buffer: await fs.promises.readFile(message.__mediaSpoolPath), mimetype: message.mimetype } : await downloadMediaForMessage(client, message);
+    let stickerAudioTranscript = null;
+    if (message.__audioSpoolPath) {
+      if (!String(message.stickerAudioMimetype || '').startsWith('audio/')) throw new Error('sticker_audio_spool_invalid');
+      stickerAudioPath = `${message.__mediaSpoolPath}.sticker-audio.ogg`;
+      await convertStickerAudioToOpus(message.__audioSpoolPath, stickerAudioPath, 32);
+      const audioBuffer = await fs.promises.readFile(stickerAudioPath);
+      if (!audioBuffer.length) throw new Error('sticker_audio_conversion_empty');
+      stickerAudioMimetype = 'audio/ogg; codecs=opus';
+      stickerAudioTranscript = await transcribeAudioBuffer(audioBuffer);
+      console.log('[MediaProcessor] Sticker audio transcription completed:', Boolean(stickerAudioTranscript));
+    }
     if (!message.mimetype && downloadedMimetype) {
       message.mimetype = downloadedMimetype;
     }
@@ -406,13 +421,15 @@ async function processIncomingMedia(client, message, resolvedSenderId = null) {
       const shouldPreserveOriginalWebp = message.mimetype === 'image/webp' && (isStickerMessage || incomingAnimatedWebp);
       if (shouldPreserveOriginalWebp) {
         bufferWebp = Buffer.from(buffer);
-        if (incomingAnimatedWebp) {
-          console.log(`[MediaProcessor] Normalizando WebP animado para canvas ${STICKER_CANVAS_SIZE}x${STICKER_CANVAS_SIZE} sem remover frames...`);
+        if (incomingAnimatedWebp && bufferWebp.length > MAX_ANIMATED_STICKER_BYTES) {
+          console.log(`[MediaProcessor] WebP animado excede ${MAX_ANIMATED_STICKER_BYTES} bytes; normalizando para canvas ${STICKER_CANVAS_SIZE}x${STICKER_CANVAS_SIZE} sem remover frames...`);
           bufferWebp = await reencodeAnimatedWebpWithinLimit(bufferWebp, MAX_ANIMATED_STICKER_BYTES, {
             forceNormalize: true,
             targetSize: STICKER_CANVAS_SIZE,
             background: STICKER_CANVAS_BACKGROUND
           });
+        } else if (incomingAnimatedWebp) {
+          console.log(`[MediaProcessor] WebP animado dentro do limite (${bufferWebp.length} bytes); preservando o original.`);
         }
         await ensureVisualHashFromBuffer(bufferWebp, incomingAnimatedWebp ? 'animated-webp' : 'sticker');
       } else {
@@ -851,7 +868,7 @@ async function processIncomingMedia(client, message, resolvedSenderId = null) {
 
     console.log(`[DuplicateCheck] forceInsert: ${forceInsert}, hashVisual: ${hashVisual ? hashVisual.substring(0, 40) + '...' : 'NULL'}`);
 
-    if (!forceInsert && hashVisual) {
+    if (!forceInsert && hashVisual && !stickerAudioTranscript) {
       // First check exact binary duplicate by MD5 (safe and deterministic).
       if (hashMd5) {
         const exact = await findMediaByMd5Safe(hashMd5);
@@ -1195,6 +1212,28 @@ async function processIncomingMedia(client, message, resolvedSenderId = null) {
       message?.author ||
       (message?.from && !String(message.from).endsWith('@g.us') ? message.from : null);
 
+    if (stickerAudioPath) {
+      const transcript = String(stickerAudioTranscript || '').trim();
+      const unavailable = !transcript || /^(áudio|audio) (não|nao) transcrito|^áudio sem conteúdo transcrito/i.test(transcript);
+      if (unavailable) {
+        audioDescription = 'Áudio presente; a fala ou os sons não puderam ser reconhecidos automaticamente.';
+      } else {
+        extractedText = transcript;
+        audioDescription = `No áudio, ouve-se: “${transcript}”.`;
+        const prompt = ['Áudio transcrito em português:', transcript].join('\n');
+        const tagResult = await getTagsFromTextPrompt(prompt);
+        const tagsForAudio = tagResult?.tags?.length ? tagResult.tags : fallbackTagsFromText(transcript);
+        tags = tagsForAudio.join(',');
+      }
+    }
+
+    let audioPath = null;
+    if (stickerAudioPath) {
+      audioPath = path.join(dir, `${fileName}.audio.ogg`);
+      await fs.promises.copyFile(stickerAudioPath, audioPath, fs.constants.COPYFILE_EXCL);
+      await fs.promises.chmod(audioPath, 0o444).catch((error) => console.warn('[MediaProcessor] Audio sidecar permissions failed:', error.message));
+    }
+
     const mediaId = await saveMedia({
       chatId: chatIdForDb,
       groupId,
@@ -1209,7 +1248,10 @@ async function processIncomingMedia(client, message, resolvedSenderId = null) {
       hashMd5Stored,
       nsfw: nsfw ? 1 : 0,
       extractedText,
-      metadata: { ...richMetadata, ocr_text: richMetadata.ocr_text || extractedText || '' }
+      metadata: { ...richMetadata, ocr_text: richMetadata.ocr_text || extractedText || '' },
+      audioPath,
+      audioMimetype: stickerAudioMimetype,
+      audioDescription
     });
 
     // Capture media ID and type for metrics
@@ -1279,6 +1321,7 @@ async function processIncomingMedia(client, message, resolvedSenderId = null) {
 
     let responseMessage = generateResponseMessage(mimetypeToSave, isGifLike);
     responseMessage += `📝 ${clean.description || ''}\n`;
+    if (audioPath) responseMessage += `🔉 ${audioDescription || 'Áudio presente; descrição não disponível.'}\n`;
     responseMessage += `🏷️ ${clean.tags.length > 0 ? clean.tags.map(t => t.startsWith('#') ? t : `#${t}`).join(' ') : ''}\n`;
     responseMessage += `🆔 ${savedMedia.id}`;
 
@@ -1347,9 +1390,10 @@ async function processIncomingMedia(client, message, resolvedSenderId = null) {
       // the handler does not emit a duplicate generic reply.
       return { success: false, error: e };
     } finally {
-      if (tmpFilePath) {
+      for (const cleanupPath of [tmpFilePath, stickerAudioPath]) {
+        if (!cleanupPath) continue;
         try {
-          await fs.promises.unlink(tmpFilePath);
+          await fs.promises.unlink(cleanupPath);
         } catch (cleanupErr) {
           if (cleanupErr && cleanupErr.code !== 'ENOENT') {
             console.warn('[MediaProcessor] Falha ao remover arquivo temporário:', cleanupErr.message);

@@ -209,26 +209,37 @@ const mediaProcessingQueue = new PersistentMediaQueue({
 });
 
 async function spoolMediaForQueue(client, message) {
-  const { buffer, mimetype } = await downloadMediaForMessage(client, message);
+  const { buffer, mimetype, audioBuffer, audioMimetype } = await downloadMediaForMessage(client, message);
   if (!buffer || !Buffer.isBuffer(buffer)) throw new Error('media_download_empty');
   const spoolDir = path.join(process.cwd(), 'storage', 'temp', 'media-queue');
   await fs.promises.mkdir(spoolDir, { recursive: true });
   const safeId = String(message.id || message.messageId || message.key?.id || Date.now()).replace(/[^A-Za-z0-9_.-]/g, '_');
   const spoolPath = path.join(spoolDir, `${Date.now()}-${safeId}.bin`);
   await fs.promises.writeFile(spoolPath, buffer, { flag: 'wx' });
-  return { spoolPath, mimetype: mimetype || message.mimetype || 'application/octet-stream' };
+  let audioSpoolPath = null;
+  try {
+    if (Buffer.isBuffer(audioBuffer) && audioBuffer.length && String(audioMimetype || '').startsWith('audio/')) {
+      audioSpoolPath = spoolPath + '.audio';
+      await fs.promises.writeFile(audioSpoolPath, audioBuffer, { flag: 'wx' });
+    }
+  } catch (err) {
+    await fs.promises.unlink(spoolPath).catch(() => {});
+    if (audioSpoolPath) await fs.promises.unlink(audioSpoolPath).catch(() => {});
+    throw err;
+  }
+  return { spoolPath, mimetype: mimetype || message.mimetype || 'application/octet-stream', audioSpoolPath, audioMimetype };
 }
 
 function startMediaQueue(client) {
   mediaProcessingQueue.setExecutor(async (payload) => {
-    const queuedMessage = { ...payload.message, __mediaSpoolPath: payload.message.mediaSpoolPath };
+    const queuedMessage = { ...payload.message, __mediaSpoolPath: payload.message.mediaSpoolPath, __audioSpoolPath: payload.message.audioSpoolPath, stickerAudioMimetype: payload.message.audioMimetype };
     try {
       const processingResult = await processIncomingMedia(client, queuedMessage, payload.resolvedSenderId);
       if (processingResult?.success === false) return;
       if (payload.messageId && payload.chatId) await markMessageAsProcessedSafe(payload.messageId, payload.chatId);
     } finally {
-      if (payload.message.mediaSpoolPath) {
-        try { await fs.promises.unlink(payload.message.mediaSpoolPath); } catch (cleanupErr) {
+      for (const spoolPath of [payload.message.mediaSpoolPath, payload.message.audioSpoolPath].filter(Boolean)) {
+        try { await fs.promises.unlink(spoolPath); } catch (cleanupErr) {
           if (cleanupErr?.code !== 'ENOENT') console.warn('[MediaHandler] Falha ao remover spool:', cleanupErr.message);
         }
       }
@@ -540,7 +551,9 @@ async function handleMessage(client, message) {
           body: message.body,
           mediaKey: message.mediaKey,
           directPath: message.directPath,
-          mediaSpoolPath: spool.spoolPath
+          mediaSpoolPath: spool.spoolPath,
+          audioSpoolPath: spool.audioSpoolPath,
+          audioMimetype: spool.audioMimetype
         },
         resolvedSenderId,
         messageId,

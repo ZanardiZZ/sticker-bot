@@ -21,6 +21,8 @@ module.exports = {
         DOTENV_CONFIG_PATH: '/home/dev/work/sticker-bot2/.env',
         OPENAI_MULTIMODAL_BASE_URL: 'http://192.168.20.111:20128/v1',
         OPENAI_MULTIMODAL_MODEL: 'stickerbot',
+        GEMMA_AUDIO_BASE_URL: process.env.GEMMA_AUDIO_BASE_URL || 'http://192.168.20.24:13305/v1',
+        AUDIO_TRANSCRIPTION_MODEL: process.env.AUDIO_TRANSCRIPTION_MODEL || 'gemma-4-E4B-it-qat-GGUF-UD-Q4_K_XL',
         VISION_MODEL_CHAIN: 'stickerbot',
         MEMORY_LLM_MODEL: 'stickerbot',
         MEMORY_FACT_MODEL: 'stickerbot'

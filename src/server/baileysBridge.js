@@ -13,6 +13,7 @@ const {
   DisconnectReason,
   downloadMediaMessage,
   getContentType,
+  fetchLatestWaWebVersion,
 } = require('@whiskeysockets/baileys');
 
 const PORT = Number(process.env.BAILEYS_WS_PORT || 8876);
@@ -185,6 +186,7 @@ async function start() {
     if (connection) { connectionState = connection; log(`connection=${connection}`); broadcast({ type: 'connection.update', data: { connection } }); }
     if (connection === 'open') { reconnectTimer = null; }
     if (connection === 'close' && !stopping) {
+      log("disconnect_detail", { statusCode: lastDisconnect?.error?.output?.statusCode, message: lastDisconnect?.error?.message, data: lastDisconnect?.error?.data });
       const code = lastDisconnect?.error?.output?.statusCode;
       if (code === DisconnectReason.loggedOut || code === DisconnectReason.badSession) { log(`terminal_auth_failure=${code}; pareamento necessário`); return; }
       clearTimeout(reconnectTimer); reconnectTimer = setTimeout(() => start().catch(e => log('reconnect_failed', e.message)), 2000);
@@ -196,6 +198,21 @@ async function start() {
     if (type !== 'notify') return;
     for (const raw of incoming) {
       const native = unwrap(raw.message);
+      // Temporary content-free diagnostics for unknown/audio sticker envelopes.
+      const topFields = Object.keys(raw.message || {});
+      const mediaFields = {};
+      for (const [field, value] of Object.entries(native || {})) {
+        if (value && typeof value === 'object' && /message/i.test(field)) {
+          mediaFields[field] = {
+            fields: Object.keys(value),
+            mimetype: typeof value.mimetype === 'string' ? value.mimetype : undefined,
+            fileLength: value.fileLength != null ? String(value.fileLength) : undefined,
+            isAnimated: value.isAnimated,
+            audioFields: value.audioMessage && typeof value.audioMessage === 'object' ? Object.keys(value.audioMessage) : undefined,
+          };
+        }
+      }
+      console.log('[INBOUND_DIAG]', JSON.stringify({ topFields, mediaFields }));
       const reaction = native.reactionMessage;
       if (reaction) {
         broadcast({

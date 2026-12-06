@@ -21,13 +21,14 @@
     "ops:watchdog:test-alert": "HEALTH_ALERT_TEST=true node scripts/ops/health-watchdog.js",
     "test": "npm run test:unit && npm run test:integration",
     "test:integration": "node tests/integration/runIntegrationTests.js",
-    "test:unit": "node tests/runTests.js",
+    "test:unit": "node tests/runTests.js && node tests/audioStickerProtoPatch.test.cjs",
     "web": "node src/web/server.js",
     "bot": "node index.js",
     "bot-direct": "node index.js",
     "baileys:server": "node src/server/baileysBridge.js",
     "git:auto": "bash scripts/ops/autocommit-verified.sh",
-    "baileys:canary": "node src/server/baileysBridge.js"
+    "baileys:canary": "node src/server/baileysBridge.js",
+    "test:audio-sticker-proto": "node tests/audioStickerProtoPatch.test.cjs"
   },
   "keywords": [],
   "author": "",

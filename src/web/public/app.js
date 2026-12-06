@@ -7,6 +7,7 @@ const qEl = document.getElementById('q');
 const tagEl = document.getElementById('tag');
 const anyTagEl = document.getElementById('anyTag');
 const nsfwEl = document.getElementById('nsfw');
+const mediaTypeEl = document.getElementById('mediaType');
 const sortEl = document.getElementById('sort');
 const reloadBtn = document.getElementById('reload');
 let page = 1, loading = false, done = false, perPage = 20; // Reduced from 30 to 20 for faster loading
@@ -110,6 +111,7 @@ function cardHTML(s) {
   const isAudio = mime.startsWith('audio/');
   const previewUrl = isAudio ? '/media/audio.png' : url;
   const altText = isAudio ? 'Pré-visualização de áudio' : 'sticker';
+  const audioDescription = String(s.audio_description || '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 
   // card-expand-btn e card-collapse-btn são os botões de expandir/recolher
   return `
@@ -118,7 +120,9 @@ function cardHTML(s) {
         ? `<video data-src="${url}" class="card-video lazy-video" style="max-width:128px;max-height:128px;display:block;margin:auto;" muted playsinline preload="none"></video>`
         : `<img data-src="${previewUrl}" data-original-src="${url}" alt="${altText}" class="card-img lazy-img" style="max-width:128px;max-height:128px;display:block;margin:auto;">`
       }
-      <div class="sticker-id">#${s.id}</div>
+      <div class="sticker-id">#${s.id}${s.media_type === 'audio_sticker' || s.audio_url ? ' · 🔊 Figurinha sonora' : ''}</div>
+      ${audioDescription ? `<div class="audio-description">${audioDescription}</div>` : ''}
+      ${s.audio_url ? `<audio controls preload="none" aria-label="Áudio da figurinha #${s.id}" style="width:100%;max-width:220px;margin:6px auto;display:block;"><source src="${s.audio_url}" type="${s.audio_mimetype || "audio/ogg; codecs=opus"}">Seu navegador não reproduz este áudio.</audio>` : ""}
       <div class="desc clamp-2" data-desc-full="${desc.replace(/"/g, '&quot;')}">${descShort}
         ${longDesc ? `<button class="card-expand-btn">ver mais</button>` : ''}
       </div>
@@ -256,7 +260,8 @@ async function load(reset = false){
       per_page: perPage, 
       q: qEl?.value?.trim() || '', 
       sort: sortEl?.value || 'newest', 
-      nsfw: nsfwEl?.value || 'hide' 
+      nsfw: nsfwEl?.value || 'hide',
+      media_type: mediaTypeEl?.value || 'all'
     });
     
     if (tags) params.set('tags', tags.split(/[,\s]+/).join(','));
@@ -329,7 +334,7 @@ function refreshCurrentView() {
   }
 }
 
-[qEl, tagEl, anyTagEl, nsfwEl, sortEl].filter(el => el !== null).forEach(el => {
+[qEl, tagEl, anyTagEl, nsfwEl, mediaTypeEl, sortEl].filter(el => el !== null).forEach(el => {
   el.addEventListener('change', () => load(true));
   el.addEventListener('input', () => {
     if (el === qEl) {

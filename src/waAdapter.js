@@ -388,7 +388,7 @@ class BaileysWsAdapter {
     console.log('[WA Adapter] Call stack:', stack.split('\n').slice(1, 4).join('\n'));
     return this._withTransportRetry('sendRawWebpAsSticker', async () => {
       await this._ensureReady(12000);
-      return this._sendAndWaitForAck({ type: 'sendRawWebpAsSticker', chatId, dataUrl, options }, 120000);
+      return this._sendAndWaitForAck({ type: 'sendRawWebpAsSticker', chatId, dataUrl, options, ...(options.audioDataUrl ? { audioDataUrl: options.audioDataUrl, audioMimetype: options.audioMimetype, audioSeconds: options.audioSeconds } : {}) }, 120000);
     }, { maxAttempts: 1 });
   }
 
