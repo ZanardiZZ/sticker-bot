@@ -24,6 +24,7 @@ const AUDIO_SAMPLE_RATE = 48000;  // 48kHz - WhatsApp recommended sample rate fo
 const AUDIO_CHANNELS = 1;         // Mono - reduces file size, optimized for messaging (voice/spoken audio)
                                   // Note: Stereo music may lose spatial quality, but file size reduction is prioritized
 const OUTPUT_FORMAT = 'ogg';      // OGG container for OPUS codec
+const { resolveFfprobePath } = require('../utils/ffmpeg');
 
 /**
  * Converts MP3 audio file to OPUS format (OGG container)
@@ -72,6 +73,46 @@ async function convertMp3ToOpus(inputPath, outputPath) {
  * @param {string} inputPath - Path to input MP3 file
  * @returns {Promise<string>} Path to converted file
  */
+
+async function getAudioDurationSeconds(inputPath) {
+  if (!ffmpeg || !ffmpegStatic) throw new Error('FFmpeg is not available');
+  if (!fs.existsSync(inputPath)) throw new Error('Input file does not exist');
+  const ffprobePath = resolveFfprobePath();
+  if (!ffprobePath) throw new Error('FFprobe is not available');
+  return new Promise((resolve, reject) => {
+    ffmpeg.setFfprobePath(ffprobePath);
+    ffmpeg.ffprobe(inputPath, (error, metadata) => {
+      if (error) return reject(new Error(`sticker_audio_probe_failed: ${error.message}`));
+      const seconds = Number(metadata?.format?.duration);
+      if (!Number.isFinite(seconds) || seconds <= 0) return reject(new Error('sticker_audio_duration_unknown'));
+      resolve(seconds);
+    });
+  });
+}
+
+async function convertStickerAudioToOpus(inputPath, outputPath, maxDurationSeconds = 32) {
+  if (!Number.isFinite(maxDurationSeconds) || maxDurationSeconds <= 0) throw new Error('sticker_audio_duration_limit_invalid');
+  if (!ffmpeg || !ffmpegStatic) throw new Error('FFmpeg is not available');
+  if (!fs.existsSync(inputPath)) throw new Error('Input file does not exist');
+  const ffprobePath = resolveFfprobePath();
+  if (!ffprobePath) throw new Error('FFprobe is not available');
+  const duration = await getAudioDurationSeconds(inputPath);
+  if (duration > maxDurationSeconds) throw new Error(`sticker_audio_too_long:${Math.ceil(duration)}:${maxDurationSeconds}`);
+  return new Promise((resolve, reject) => {
+    ffmpeg(inputPath)
+      .setFfmpegPath(ffmpegStatic)
+      .setFfprobePath(ffprobePath)
+      .audioCodec(AUDIO_CODEC)
+      .audioBitrate(AUDIO_BITRATE)
+      .audioFrequency(AUDIO_SAMPLE_RATE)
+      .audioChannels(AUDIO_CHANNELS)
+      .format(OUTPUT_FORMAT)
+      .on('end', () => resolve(outputPath))
+      .on('error', (error) => reject(new Error(`sticker_audio_convert_failed: ${error.message}`)))
+      .save(outputPath);
+  });
+}
+
 async function convertMp3ToOpusAuto(inputPath) {
   const dir = path.dirname(inputPath);
   const basename = path.basename(inputPath, path.extname(inputPath));
@@ -82,5 +123,7 @@ async function convertMp3ToOpusAuto(inputPath) {
 
 module.exports = {
   convertMp3ToOpus,
-  convertMp3ToOpusAuto
+  convertMp3ToOpusAuto,
+  convertStickerAudioToOpus,
+  getAudioDurationSeconds
 };

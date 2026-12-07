@@ -559,6 +559,76 @@ const tests = [
     }
   },
   {
+    name: 'Sound sticker audio spool is transcribed and persisted with sticker',
+    fn: async () => {
+      const saveCalls = [];
+      const transcriptCalls = [];
+      let downloadCalls = 0;
+      let convertedStickerAudio = false;
+      const audioPath = path.join(PROJECT_ROOT, 'storage', 'media', 'bot', `media-${Date.now()}.webp.audio`);
+      await withProcessIncomingMedia({
+        modules: {
+          'src/database/index.js': {
+            getMD5: () => 'md5-sound-sticker',
+            getHashVisual: async () => 'hash-sound-sticker',
+            findByHashVisual: async () => null,
+            findById: async (id) => ({ id, file_path: path.join(PROJECT_ROOT, 'storage', 'media', 'bot', `fixture-${id}.webp`), mimetype: 'image/webp', description: 'sound sticker caption' }),
+            saveMedia: async (payload) => { saveCalls.push(payload); return 701; },
+            getTagsForMedia: async () => ['sound'],
+            updateMediaDescription: async () => {},
+            updateMediaTags: async () => {}
+          },
+          'src/utils/mediaDownload.js': {
+            downloadMediaForMessage: async () => { downloadCalls++; return { buffer: Buffer.from('unused'), mimetype: 'image/webp' }; }
+          },
+          'src/services/audioConverter.js': {
+            convertStickerAudioToOpus: async (inputPath, outputPath, maxDurationSeconds) => {
+              assertEqual(maxDurationSeconds, 32, 'sound sticker audio must have a 32 second limit');
+              convertedStickerAudio = true;
+              await fs.promises.writeFile(outputPath, Buffer.from('converted-opus'));
+              return outputPath;
+            },
+            getAudioDurationSeconds: async () => 5.42
+          },
+          'src/services/ai.js': {
+            getAiAnnotations: async () => ({ description: 'visual sticker', tags: ['visual'] }),
+            getAiAnnotationsFromPrompt: async () => ({ tags: ['sound'] }),
+            getAiAnnotationsForGif: async () => ({ description: 'animated sticker', tags: ['animated'] }),
+            getTagsFromTextPrompt: async () => ({ tags: ['sound'] }),
+            transcribeAudioBuffer: async (buffer) => { transcriptCalls.push(Buffer.from(buffer)); return 'fixture spoken words'; }
+          },
+          'src/utils/safeMessaging.js': { safeReply: async () => {} },
+          'src/bot/stickers.js': { isAnimatedWebpBuffer: () => false, sendStickerForMediaRecord: async () => {} }
+        }
+      }, async (processIncomingMedia) => {
+        const stickerPath = path.join(PROJECT_ROOT, 'tests', 'temp', `sound-sticker-${process.pid}.webp`);
+        const audioSpoolPath = stickerPath + '.audio';
+        await fs.promises.mkdir(path.dirname(stickerPath), { recursive: true });
+        await fs.promises.writeFile(stickerPath, Buffer.from('fixture-webp'));
+        await fs.promises.writeFile(audioSpoolPath, Buffer.from('fixture-opus'));
+        try {
+          const result = await processIncomingMedia(new MockBaileysClient(), {
+            from: 'sound-sticker@g.us', id: 'sound-sticker-message', mimetype: 'image/webp',
+            __mediaSpoolPath: stickerPath, __audioSpoolPath: audioSpoolPath, stickerAudioMimetype: 'audio/ogg; codecs=opus'
+          });
+          assert(result?.success !== false, 'sound sticker processing should succeed');
+        } finally {
+          await fs.promises.unlink(stickerPath).catch(() => {});
+          await fs.promises.unlink(audioSpoolPath).catch(() => {});
+          await fs.promises.unlink(audioPath).catch(() => {});
+        }
+      });
+      assertEqual(downloadCalls, 0, 'spooled sticker media should not be downloaded twice');
+      assertEqual(transcriptCalls.length, 1, 'audio sidecar should be transcribed once');
+      assertEqual(transcriptCalls[0].toString(), 'converted-opus', 'transcription should receive normalized opus bytes');
+      assert(convertedStickerAudio, 'only sound sticker audio should be converted');
+      assertEqual(saveCalls.length, 1, 'sound sticker should be saved once');
+      assertEqual(saveCalls[0].audioMimetype, 'audio/ogg; codecs=opus', 'audio mimetype should reach persistence');
+      assert(saveCalls[0].audioPath.endsWith('.audio.ogg'), 'converted audio should be persisted as OGG sidecar');
+      assertEqual(saveCalls[0].extractedText, 'fixture spoken words', 'transcript should be persisted');
+    }
+  },
+  {
     name: 'Audio media is transcribed and tagged',
     fn: async () => {
       const safeReplies = [];

@@ -25,6 +25,18 @@ function initializeTables(db) {
         )
       `);
 
+      db.run(`CREATE TABLE IF NOT EXISTS media_audio (
+        media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+        file_path TEXT NOT NULL,
+        mimetype TEXT NOT NULL,
+        audio_description TEXT
+      )`);
+      db.run('ALTER TABLE media_audio ADD COLUMN audio_description TEXT', (err) => {
+        if (err && !/duplicate column name/i.test(err.message || '')) {
+          console.error('[DB] Failed to add media_audio.audio_description:', err.message);
+        }
+      });
+
       // Rich internal sticker metadata; never replaces media.description
       db.run(`CREATE TABLE IF NOT EXISTS media_metadata (
         media_id INTEGER PRIMARY KEY, visual_action TEXT, emotion TEXT, ocr_text TEXT,

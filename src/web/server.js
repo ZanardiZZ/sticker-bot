@@ -2017,8 +2017,8 @@ const apiCache = new Map();
 const CACHE_DURATION = 300000; // 5 minutes
 
 function getCacheKey(req) {
-  const { q = '', page = '1', per_page = '60', tags = '', any_tag = '', nsfw = 'all', sort = 'newest' } = req.query;
-  return `stickers:${q}:${page}:${per_page}:${tags}:${any_tag}:${nsfw}:${sort}`;
+  const { q = '', page = '1', per_page = '60', tags = '', any_tag = '', nsfw = 'all', sort = 'newest', media_type = 'all' } = req.query;
+  return `stickers:${q}:${page}:${per_page}:${tags}:${any_tag}:${nsfw}:${sort}:${media_type}`;
 }
 
 function getFromCache(key) {
@@ -2054,7 +2054,7 @@ app.get('/api/stickers', async (req, res) => {
   try {
     const {
       q = '', page = '1', per_page = '60',
-      tags = '', any_tag = '', nsfw = 'all', sort = 'newest'
+      tags = '', any_tag = '', nsfw = 'all', sort = 'newest', media_type = 'all'
     } = req.query;
 
     const allowNsfw = Boolean(req.user);
@@ -2077,7 +2077,8 @@ app.get('/api/stickers', async (req, res) => {
       tags: tags ? tags.split(',').map(s => s.trim()).filter(Boolean) : [],
       anyTag: any_tag ? any_tag.split(',').map(s => s.trim()).filter(Boolean) : [],
       nsfw: effectiveNsfw,
-      sort
+      sort,
+      mediaType: ['all', 'sticker', 'audio_sticker'].includes(media_type) ? media_type : 'all'
     });
 
     if (Array.isArray(result?.results)) {

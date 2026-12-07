@@ -5,6 +5,7 @@
 const { db, dbHandler } = require('../connection');
 const { hammingDistance, getVisualBucketKey } = require('../utils');
 const { upsertMediaMetadata } = require('./mediaMetadata');
+const { saveMediaAudio } = require('./mediaAudio');
 
 /**
  * Retrieves the next available media ID, preferring gaps from deletions
@@ -56,7 +57,10 @@ async function saveMedia(mediaData) {
     hashMd5Stored = hashMd5,
     nsfw = 0,
     extractedText = null,
-    metadata = {}
+    metadata = {},
+    audioPath = null,
+    audioMimetype = 'audio/ogg; codecs=opus',
+    audioDescription = null
   } = mediaData;
 
   const mediaId = await dbHandler.transaction('saveMedia', async (tx) => {
@@ -97,6 +101,8 @@ async function saveMedia(mediaData) {
   });
 
   if (metadata && Object.keys(metadata).length) await upsertMediaMetadata(mediaId, metadata);
+  if (audioPath) await saveMediaAudio(mediaId, audioPath, audioMimetype, audioDescription);
+
   return mediaId;
 }
 
@@ -292,7 +298,7 @@ function findByHashMd5(hashMd5) {
 function findById(id) {
   return new Promise((resolve) => {
     db.get(
-      'SELECT * FROM media WHERE id = ?',
+      'SELECT m.*, ma.file_path AS audio_path, ma.mimetype AS audio_mimetype FROM media m LEFT JOIN media_audio ma ON ma.media_id = m.id WHERE m.id = ?',
       [id],
       (err, row) => {
         resolve(err ? null : row);
@@ -309,9 +315,9 @@ function getRandomMedia() {
   return new Promise((resolve) => {
     // Get media with lowest random count first
     db.get(
-      `SELECT * FROM media 
-       WHERE nsfw = 0 
-       ORDER BY count_random ASC, RANDOM() 
+      `SELECT m.*, ma.file_path AS audio_path, ma.mimetype AS audio_mimetype FROM media m LEFT JOIN media_audio ma ON ma.media_id = m.id
+       WHERE m.nsfw = 0
+       ORDER BY m.count_random ASC, RANDOM()
        LIMIT 1`,
       (err, row) => {
         resolve(err ? null : row);
@@ -327,7 +333,7 @@ function getRandomMedia() {
 function getMediaWithLowestRandomCount() {
   return new Promise((resolve, reject) => {
     db.get(
-      'SELECT * FROM media WHERE nsfw = 0 ORDER BY count_random ASC, id ASC LIMIT 1',
+      'SELECT m.*, ma.file_path AS audio_path, ma.mimetype AS audio_mimetype FROM media m LEFT JOIN media_audio ma ON ma.media_id = m.id WHERE m.nsfw = 0 ORDER BY m.count_random ASC, m.id ASC LIMIT 1',
       (err, row) => {
         if (err) reject(err);
         else resolve(row || null);

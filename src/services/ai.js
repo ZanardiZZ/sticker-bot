@@ -274,47 +274,36 @@ async function normalizeAudioBufferToWav(buffer) {
   }
 }
 
-const audioApiKey = process.env.OPENAI_MULTIMODAL_API_KEY || process.env.OPENAI_API_KEY || 'not-required';
-const audioBaseURL = process.env.OPENAI_MULTIMODAL_BASE_URL || '';
-const audioAi = createOpenAIClient({ apiKey: audioApiKey, baseURL: audioBaseURL });
+const audioBaseURL = process.env.GEMMA_AUDIO_BASE_URL || process.env.OPENAI_MULTIMODAL_BASE_URL || '';
+// Lemonade local endpoints do not require an API key unless explicitly configured.
+const audioApiKey = process.env.GEMMA_AUDIO_API_KEY || process.env.LEMONADE_IMAGE_API_KEY || 'not-required';
+const audioAi = createOpenAIClient({ apiKey: audioApiKey, baseURL: audioBaseURL, timeoutMs: Number(process.env.MULTIMODAL_AI_TIMEOUT_MS || 90000) });
 
 async function transcribeAudioBuffer(buffer, { language = process.env.AUDIO_TRANSCRIPTION_LANGUAGE || 'pt' } = {}) {
   try {
-    if (!audioAi) {
-      console.warn('[AI] Cliente OmniRoute de áudio não configurado');
-      return 'Áudio não transcrito - OmniRoute não configurado.';
-    }
     if (!buffer || buffer.length < 16) return 'Áudio não transcrito - arquivo inválido.';
     const wav = await normalizeAudioBufferToWav(buffer);
     const model = process.env.AUDIO_TRANSCRIPTION_MODEL || process.env.OPENAI_MULTIMODAL_MODEL;
-    if (!model) return 'Áudio não transcrito - modelo OmniRoute não configurado.';
+    if (!model) return 'Áudio não transcrito - modelo Gemma não configurado.';
+    const prompt = 'Transcribe the following speech segment in ' + language + ' into ' + language + ' text. Only output the transcription, with no newlines. When transcribing numbers, write digits.';
     const response = await executeWithAiRetry(
       () => audioAi.chat.completions.create({
         model,
         temperature: 0,
         max_tokens: Number(process.env.AUDIO_TRANSCRIPTION_MAX_TOKENS || 512),
         chat_template_kwargs: { enable_thinking: false },
-        messages: [
-          {
-            role: 'system',
-            content: 'Você é um transcritor de áudio. Transcreva fielmente tudo que for falado. O idioma esperado é ' + language + '. Não resuma, não explique e não invente conteúdo. Responda somente com a transcrição em texto puro.'
-          },
-          {
-            role: 'user',
-            content: [
-              { type: 'input_audio', input_audio: { data: wav.toString('base64'), format: 'wav' } },
-              { type: 'text', text: 'Transcreva este áudio exatamente.' }
-            ]
-          }
-        ]
+        messages: [{ role: 'user', content: [
+          { type: 'text', text: prompt },
+          { type: 'input_audio', input_audio: { data: wav.toString('base64'), format: 'wav' } }
+        ] }]
       }),
-      { actionLabel: 'transcrição de áudio com OmniRoute' }
+      { actionLabel: 'transcrição Gemma via endpoint local', maxRetries: 0 }
     );
     const text = String(response?.choices?.[0]?.message?.content || response?.choices?.[0]?.message?.reasoning_content || '').trim();
     return text || 'Áudio sem conteúdo transcrito.';
   } catch (error) {
-    console.warn('[AI] Erro ao transcrever áudio com OmniRoute:', error.message);
-    return 'Áudio não transcrito - erro no OmniRoute.';
+    console.warn('[AI] Erro ao transcrever áudio Gemma:', error.message);
+    return 'Áudio não transcrito - erro no endpoint Gemma.';
   }
 }
 

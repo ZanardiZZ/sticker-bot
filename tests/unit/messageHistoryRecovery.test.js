@@ -38,7 +38,7 @@ const tests = [
       const client = {
         sock: {
           async fetchMessagesFromWA() {
-            return [{ id: 'sig-1', key: { id: 'sig-1' }, type: 'chat', body: 'history' }];
+            return [{ id: 'sig-1', key: { id: 'sig-1', remoteJid: '123@g.us' }, type: 'chat', body: 'history' }];
           }
         }
       };
@@ -63,15 +63,15 @@ const tests = [
       // Mock getProcessedMessageIds before loading the service module.
       const mockDb = require('../../src/database');
       const originalGetProcessedMessageIds = mockDb.getProcessedMessageIds;
-      mockDb.getProcessedMessageIds = async () => new Set(['msg-1', 'msg-3']);
+      mockDb.getProcessedMessageIds = async (_ids, chatId) => chatId === 'chat-A' ? new Set(['msg-1']) : new Set(['msg-3']);
       delete require.cache[require.resolve('../../src/services/messageHistoryRecovery')];
       const { filterUnprocessedMessages } = require('../../src/services/messageHistoryRecovery');
 
       const messages = [
-        { id: 'msg-1', from: 'chat-A' },
-        { id: 'msg-2', from: 'chat-A' },
-        { id: 'msg-3', from: 'chat-B' },
-        { id: 'msg-4', from: 'chat-B' }
+        { id: 'msg-1', key: { remoteJid: 'chat-A' } },
+        { id: 'msg-2', key: { remoteJid: 'chat-A' } },
+        { id: 'msg-3', key: { remoteJid: 'chat-B' } },
+        { id: 'msg-4', key: { remoteJid: 'chat-B' } }
       ];
 
       const unprocessed = await filterUnprocessedMessages(messages);
@@ -91,7 +91,7 @@ const tests = [
       const originalGetProcessedMessageIds = require('../../src/database').getProcessedMessageIds;
       const mockDb = require('../../src/database');
       
-      mockDb.getProcessedMessageIds = async (messageIds) => {
+      mockDb.getProcessedMessageIds = async (messageIds, chatId) => {
         return new Set(['msg-key-1']);
       };
 
@@ -100,8 +100,8 @@ const tests = [
       const { filterUnprocessedMessages } = require('../../src/services/messageHistoryRecovery');
 
       const messages = [
-        { key: { id: 'msg-key-1' }, from: 'chat-A' },
-        { key: { id: 'msg-key-2' }, from: 'chat-A' }
+        { key: { id: 'msg-key-1', remoteJid: 'chat-A' } },
+        { key: { id: 'msg-key-2', remoteJid: 'chat-A' } }
       ];
 
       const unprocessed = await filterUnprocessedMessages(messages);
@@ -111,6 +111,24 @@ const tests = [
 
       mockDb.getProcessedMessageIds = originalGetProcessedMessageIds;
       // Reload module to restore original
+      delete require.cache[require.resolve('../../src/services/messageHistoryRecovery')];
+    }
+  },
+
+  {
+    name: 'filterUnprocessedMessages should fail closed and ignore own messages',
+    async fn() {
+      const mockDb = require('../../src/database');
+      const original = mockDb.getProcessedMessageIds;
+      mockDb.getProcessedMessageIds = async () => { throw new Error('db unavailable'); };
+      delete require.cache[require.resolve('../../src/services/messageHistoryRecovery')];
+      const { filterUnprocessedMessages } = require('../../src/services/messageHistoryRecovery');
+      const result = await filterUnprocessedMessages([
+        { id: 'own', fromMe: true, key: { remoteJid: 'chat-A' } },
+        { id: 'incoming', key: { remoteJid: 'chat-A' } }
+      ]);
+      assertEqual(result.length, 0, 'Should skip unverified history when DB check fails');
+      mockDb.getProcessedMessageIds = original;
       delete require.cache[require.resolve('../../src/services/messageHistoryRecovery')];
     }
   },

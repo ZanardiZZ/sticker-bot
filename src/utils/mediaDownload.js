@@ -24,7 +24,8 @@ async function downloadMediaForMessage(client, message) {
         const rpcResponse = await client.downloadMedia(messageId);
         const { buffer, mimetype: parsedMimetype } = parseBase64DataUrl(rpcResponse?.dataUrl || '');
         const mimetype = rpcResponse?.mimetype || parsedMimetype || message?.mimetype || 'application/octet-stream';
-        return { buffer, mimetype };
+        const audioParsed = rpcResponse?.audioDataUrl ? parseBase64DataUrl(rpcResponse.audioDataUrl) : null;
+        return { buffer, mimetype, audioBuffer: audioParsed?.buffer || null, audioMimetype: rpcResponse?.audioMimetype || audioParsed?.mimetype || null };
       } catch (err) {
         // Log detailed error information for debugging
         console.warn('[MediaDownload] RPC downloadMedia failed, falling back to getMediaBuffer:', err.message);
