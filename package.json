@@ -28,7 +28,8 @@
     "baileys:server": "node src/server/baileysBridge.js",
     "git:auto": "bash scripts/ops/autocommit-verified.sh",
     "baileys:canary": "node src/server/baileysBridge.js",
-    "test:audio-sticker-proto": "node tests/audioStickerProtoPatch.test.cjs"
+    "test:audio-sticker-proto": "node tests/audioStickerProtoPatch.test.cjs",
+    "install:clean": "npm ci --ignore-scripts && node scripts/patch-tfjs-tar-hook.js && npm rebuild"
   },
   "keywords": [],
   "author": "",
